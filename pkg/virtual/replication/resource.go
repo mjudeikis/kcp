@@ -30,7 +30,11 @@ import (
 // References of other kinds may carry the name of the endpoint slice and do not count.
 func ResourceSchemaFor(export *apisv1alpha2.APIExport, endpointSlice *cachev1alpha1.ClusterCachedResourceEndpointSlice) *apisv1alpha2.ResourceSchema {
 	resIdx := slices.IndexFunc(export.Spec.Resources, func(res apisv1alpha2.ResourceSchema) bool {
-		return cachev1alpha1helper.IsClusterCachedResourceEndpointSliceResourceStorage(&res.Storage) &&
+		// Only a whole resource is replicated. A custom subresource entry may name the
+		// same endpoint slice, and matching it here would serve "<resource>/<sub>" as
+		// though it were a resource.
+		return !res.IsSubresource() &&
+			cachev1alpha1helper.IsClusterCachedResourceEndpointSliceResourceStorage(&res.Storage) &&
 			res.Storage.Virtual.Reference.Name == endpointSlice.Name
 	})
 	if resIdx < 0 {

@@ -246,6 +246,15 @@ func (e *APIExportAdmission) validatev1alpha2(ctx context.Context, a admission.A
 		}
 	}
 
+	// A custom subresource entry is only meaningful next to the resource it hangs
+	// off, so collect the exported resources before validating the entries.
+	exported := sets.New[string]()
+	for _, rs := range ae.Spec.Resources {
+		if !rs.IsSubresource() {
+			exported.Insert(rs.Group + "/" + rs.Name)
+		}
+	}
+
 	clusterName, err := request.ClusterNameFrom(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve cluster from context: %w", err)
@@ -266,7 +275,7 @@ func (e *APIExportAdmission) validatev1alpha2(ctx context.Context, a admission.A
 
 	for i, rs := range ae.Spec.Resources {
 		path := field.NewPath("spec").Child("resources").Index(i)
-		if err := validateResourceSchema(rs, path); err != nil {
+		if err := validateResourceSchema(rs, exported, path); err != nil {
 			return admission.NewForbidden(a, err)
 		}
 		if err := helpers.ValidateRootOnlyGroup(ctx, rs.Group); err != nil {
@@ -430,17 +439,56 @@ func (e *APIExportAdmission) validateNotReserved(a admission.Attributes, cluster
 	return nil
 }
 
-func validateResourceSchema(resourceSchema apisv1alpha2.ResourceSchema, path *field.Path) *field.Error {
+func validateResourceSchema(resourceSchema apisv1alpha2.ResourceSchema, exported sets.Set[string], path *field.Path) *field.Error {
 	group := resourceSchema.Group
 	if group == "" {
 		group = "core"
 	}
 
+	resource, subresource := resourceSchema.SplitName()
+
+	// The schema is named after whichever part of the entry it describes: a
+	// subresource entry describes the subresource's own kind, not its parent's.
+	schemaFor := resource
+	if resourceSchema.IsSubresource() {
+		schemaFor = subresource
+	}
+
 	// TODO(mjudeikis): Once v1alpha1 is removed, we can relax this if we chose to.
 	// We should revisit this once we have a better understanding of the APIExport usage patterns.
-	expectedSuffix := fmt.Sprintf(".%s.%s", resourceSchema.Name, group)
+	expectedSuffix := fmt.Sprintf(".%s.%s", schemaFor, group)
 	if !strings.HasSuffix(resourceSchema.Schema, expectedSuffix) {
 		return field.Invalid(path.Child("schema"), resourceSchema.Schema, fmt.Sprintf("must end in %s", expectedSuffix))
+	}
+
+	if !resourceSchema.IsSubresource() {
+		return nil
+	}
+
+	// status and scale belong to the object's shape and are declared on the
+	// APIResourceSchema, served by the parent's own storage. Allowing an export to
+	// redeclare either would mean two different things answering for one path.
+	if subresource == "status" || subresource == "scale" {
+		return field.Invalid(path.Child("name"), resourceSchema.Name,
+			"status and scale are declared on the APIResourceSchema, not as custom subresources")
+	}
+
+	// A subresource is always served remotely: there is no CustomResourceDefinition
+	// for it to live in.
+	if resourceSchema.Storage.CRD != nil || resourceSchema.Storage.Virtual == nil {
+		return field.Invalid(path.Child("storage"), resourceSchema.Storage,
+			"a custom subresource must use virtual storage")
+	}
+	if resourceSchema.Storage.Virtual.Reference.Kind == "" || resourceSchema.Storage.Virtual.Reference.Name == "" {
+		return field.Required(path.Child("storage").Child("virtual").Child("reference"),
+			"a custom subresource must name the object carrying its virtual workspace URL")
+	}
+
+	// Without its parent the entry describes a subresource of nothing, and would
+	// be served under a resource this export does not offer.
+	if !exported.Has(resourceSchema.Group + "/" + resource) {
+		return field.Invalid(path.Child("name"), resourceSchema.Name,
+			fmt.Sprintf("resource %q is not exported by this APIExport", resource))
 	}
 
 	return nil
