@@ -168,7 +168,7 @@ func TestAPIReconciler_reconcile(t *testing.T) {
 			c := &APIReconciler{
 				apiResourceSchemaLister: apisv1alpha1listers.NewAPIResourceSchemaClusterLister(schemas),
 				reservedAPIs:            reservedAPIs,
-				createAPIDefinition: func(sch *apisv1alpha1.APIResourceSchema, version string, identityHash string, _ labels.Requirements) (apidefinition.APIDefinition, error) {
+				createAPIDefinition: func(sch *apisv1alpha1.APIResourceSchema, version string, identityHash string, _ labels.Requirements, _ []CustomSubresource) (apidefinition.APIDefinition, error) {
 					identities[schema.GroupVersionResource{Group: sch.Spec.Group, Version: version, Resource: sch.Spec.Names.Plural}] = identityHash
 					return tornDownDefinition{tornDown: new(bool)}, nil
 				},
@@ -344,7 +344,7 @@ func TestAPIReconciler_reconcileClaimed(t *testing.T) {
 				apiResourceSchemaLister: apisv1alpha1listers.NewAPIResourceSchemaClusterLister(schemas),
 				apiExportIndexer:        exports,
 				reservedAPIs:            reservedAPIs,
-				createAPIDefinition: func(sch *apisv1alpha1.APIResourceSchema, version string, identityHash string, selector labels.Requirements) (apidefinition.APIDefinition, error) {
+				createAPIDefinition: func(sch *apisv1alpha1.APIResourceSchema, version string, identityHash string, selector labels.Requirements, _ []CustomSubresource) (apidefinition.APIDefinition, error) {
 					definitions[schema.GroupVersionResource{Group: sch.Spec.Group, Version: version, Resource: sch.Spec.Names.Plural}] = definition{
 						identity: identityHash,
 						selector: selector,

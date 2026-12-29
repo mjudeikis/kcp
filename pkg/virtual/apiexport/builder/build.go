@@ -129,14 +129,14 @@ func BuildVirtualWorkspace(
 					return dynamicClient, nil
 				}
 
-				exportCluster, exportName, found := strings.Cut(string(dynamiccontext.APIDomainKeyFrom(ctx)), "/")
-				if !found {
-					return nil, errors.New("invalid API domain key")
+				apiExportGroup, err := apiExportGroupFrom(ctx)
+				if err != nil {
+					return nil, err
 				}
 
 				// Impersonate the request user, marked as forwarded for the owner of the APIExport.
 				impersonationConfig := rest.CopyConfig(cfg)
-				impersonationConfig.Impersonate = newImpersonationConfig(user, authorization.APIExportGroup(logicalcluster.Name(exportCluster), exportName))
+				impersonationConfig.Impersonate = newImpersonationConfig(user, apiExportGroup)
 				impersonatedClient, err := kcpdynamic.NewForConfig(impersonationConfig)
 				if err != nil {
 					return nil, fmt.Errorf("error generating dynamic client: %w", err)
@@ -149,12 +149,20 @@ func BuildVirtualWorkspace(
 				return nil, err
 			}
 
+			// A custom subresource is proxied to the shard rather than forwarded
+			// through a client, so it needs the shard's URL and a transport of
+			// its own rather than a dynamic client.
+			customSubresourceProxy, err := newShardProxy(cfg)
+			if err != nil {
+				return nil, err
+			}
+
 			apiReconciler, err := apireconciler.NewAPIReconciler(
 				kcpClusterClient,
 				cachedKcpInformers.Apis().V1alpha1().APIResourceSchemas(),
 				cachedKcpInformers.Apis().V1alpha2().APIExports(),
 				reservedAPIs,
-				func(apiResourceSchema *apisv1alpha1.APIResourceSchema, version string, identityHash string, optionalLabelRequirements labels.Requirements) (apidefinition.APIDefinition, error) {
+				func(apiResourceSchema *apisv1alpha1.APIResourceSchema, version string, identityHash string, optionalLabelRequirements labels.Requirements, customSubresources []apireconciler.CustomSubresource) (apidefinition.APIDefinition, error) {
 					ctx, cancelFn := context.WithCancel(context.Background())
 
 					var wrapper forwardingregistry.StorageWrapper
@@ -164,7 +172,7 @@ func BuildVirtualWorkspace(
 						})
 					}
 
-					storageBuilder := provideDelegatingRestStorage(ctx, impersonatedDynamicClientGetter, identityHash, wrapper)
+					storageBuilder := provideDelegatingRestStorage(ctx, impersonatedDynamicClientGetter, identityHash, wrapper, customSubresources, customSubresourceProxy)
 					def, err := apiserver.CreateServingInfoFor(mainConfig, apiResourceSchema, version, storageBuilder)
 					if err != nil {
 						cancelFn()
@@ -264,6 +272,17 @@ type apiDefinitionWithCancel struct {
 func (d *apiDefinitionWithCancel) TearDown() {
 	d.cancelFn()
 	d.APIDefinition.TearDown()
+}
+
+// apiExportGroupFrom returns the synthetic group naming the APIExport whose
+// virtual workspace serves the request, which is what the shard authorizes a
+// request forwarded from here by.
+func apiExportGroupFrom(ctx context.Context) (string, error) {
+	exportCluster, exportName, found := strings.Cut(string(dynamiccontext.APIDomainKeyFrom(ctx)), "/")
+	if !found {
+		return "", errors.New("invalid API domain key")
+	}
+	return authorization.APIExportGroup(logicalcluster.Name(exportCluster), exportName), nil
 }
 
 // newImpersonationConfig builds a rest.ImpersonationConfig for the given user
