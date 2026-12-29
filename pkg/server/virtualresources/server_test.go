@@ -39,7 +39,7 @@ func forward(t *testing.T, req *http.Request) http.Header {
 	t.Helper()
 
 	handler, err := newVirtualResourceHandler(klog.Background(), &rest.Config{Host: "https://vw.example.com"},
-		"https://vw.example.com/services/ephemeral/cluster/export", "cluster", 0)
+		"https://vw.example.com/services/ephemeral/cluster/export", "cluster", 0, false)
 	require.NoError(t, err)
 
 	proxy, ok := handler.(*httputil.ReverseProxy)
@@ -170,7 +170,7 @@ func Test_newVirtualResourceHandler(t *testing.T) {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
 
-			handler, err := newVirtualResourceHandler(klog.Background(), &rest.Config{}, cas.endpointURL, "consumer", 0)
+			handler, err := newVirtualResourceHandler(klog.Background(), &rest.Config{}, cas.endpointURL, "consumer", 0, false)
 			if cas.expectedURL == "" {
 				require.Error(t, err)
 				return
